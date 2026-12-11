@@ -1,0 +1,24 @@
+{
+  "origin": "https://bookdumunhak.github.io",
+  "allowSearchIndexing": false,
+  "basePath": "/nae-po-ri",
+  "imprint": "NAE-PO-RI",
+  "featured": { "ko": "ai-glasses-and-privacy", "en": "" },
+  "languages": {
+    "ko": {
+      "title": "문명과 새로운 질서",
+      "subtitle": "과학기술 · 인간 · 사회 · 미래",
+      "description": "인간과 사회, 과학기술과 미래문명에 관한 독립 온라인 저널."
+    },
+    "en": {
+      "title": "Civilization & New Social Orders",
+      "subtitle": "Technology · Humanity · Society · Future",
+      "description": "An independent journal on humanity, society, science, technology, and the future of civilization."
+    }
+  },
+  "topics": [
+    { "id": "science", "ko": "과학기술과 문명", "en": "Science & Civilization", "symbol": "orbit" },
+    { "id": "social-order", "ko": "사회질서의 재설계", "en": "Redesigning Social Order", "menuKo": "사회질서", "menuEn": "Social Order", "symbol": "grid" },
+    { "id": "future", "ko": "인류의 미래", "en": "The Future of Humanity", "symbol": "horizon" }
+  ]
+}
