@@ -12,6 +12,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      expect_noindex: ${{ steps.publication.outputs.expect_noindex }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -22,7 +24,9 @@ jobs:
       - run: npm run build
       - name: Read publication path
         id: publication
-        run: node -p '"path=dist" + require("./journal.json").basePath' >> "$GITHUB_OUTPUT"
+        run: |
+          node -p '"path=dist" + require("./journal.json").basePath' >> "$GITHUB_OUTPUT"
+          node -p '"expect_noindex=" + (require("./journal.json").allowSearchIndexing !== true)' >> "$GITHUB_OUTPUT"
       - uses: actions/upload-pages-artifact@v3
         if: github.ref == 'refs/heads/main'
         with:
@@ -44,3 +48,42 @@ jobs:
       - name: Publish to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+      - name: Verify public pages
+        env:
+          EXPECT_NOINDEX: ${{ needs.build.outputs.expect_noindex }}
+          SITE_URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import time
+          from urllib.request import urlopen
+          from xml.etree import ElementTree
+
+          base = os.environ["SITE_URL"].rstrip("/") + "/"
+
+          def fetch(url):
+              with urlopen(url, timeout=15) as response:
+                  if response.status != 200:
+                      raise RuntimeError(f"{url} returned HTTP {response.status}")
+                  return response.read()
+
+          for attempt in range(8):
+              try:
+                  sitemap = ElementTree.fromstring(fetch(base + "sitemap.xml"))
+                  urls = [node.text for node in sitemap.findall(".//{*}loc")]
+                  if not urls or any(not url.startswith(base) for url in urls):
+                      raise RuntimeError("Sitemap does not match the deployment URL")
+                  for url in urls:
+                      html = fetch(url)
+                      if os.environ["EXPECT_NOINDEX"] == "true" and (
+                          b'<meta name="robots" content="noindex, follow">' not in html
+                      ):
+                          raise RuntimeError(f"Missing noindex on {url}")
+                  print(f"Verified {len(urls)} public HTML pages at {base}")
+                  break
+              except (OSError, RuntimeError, ElementTree.ParseError) as error:
+                  if attempt == 7:
+                      raise
+                  print(f"Waiting for GitHub Pages: {error}")
+                  time.sleep(8)
+          PY
