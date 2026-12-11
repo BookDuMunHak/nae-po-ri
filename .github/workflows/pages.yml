@@ -14,6 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       expect_noindex: ${{ steps.publication.outputs.expect_noindex }}
+      html_digest: ${{ steps.digest.outputs.html_digest }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -27,6 +28,29 @@ jobs:
         run: |
           node -p '"path=dist" + require("./journal.json").basePath' >> "$GITHUB_OUTPUT"
           node -p '"expect_noindex=" + (require("./journal.json").allowSearchIndexing !== true)' >> "$GITHUB_OUTPUT"
+      - name: Record built HTML digest
+        id: digest
+        env:
+          OUTPUT: ${{ steps.publication.outputs.path }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import os
+          from pathlib import Path
+          from urllib.parse import urlparse
+          from xml.etree import ElementTree
+
+          root = Path(os.environ["OUTPUT"])
+          base_path = root.relative_to("dist").as_posix()
+          prefix = "" if base_path == "." else "/" + base_path
+          urls = ElementTree.parse(root / "sitemap.xml").findall(".//{*}loc")
+          digest = hashlib.sha256()
+          for node in urls:
+              path = urlparse(node.text).path.removeprefix(prefix).lstrip("/")
+              digest.update(hashlib.sha256((root / path / "index.html").read_bytes()).digest())
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"html_digest={digest.hexdigest()}", file=output)
+          PY
       - uses: actions/upload-pages-artifact@v3
         if: github.ref == 'refs/heads/main'
         with:
@@ -50,12 +74,16 @@ jobs:
         uses: actions/deploy-pages@v4
       - name: Verify public pages
         env:
+          EXPECT_HTML_DIGEST: ${{ needs.build.outputs.html_digest }}
           EXPECT_NOINDEX: ${{ needs.build.outputs.expect_noindex }}
           SITE_URL: ${{ steps.deployment.outputs.page_url }}
         run: |
           python3 - <<'PY'
           import os
           import time
+          import hashlib
+          from html.parser import HTMLParser
+          from urllib.parse import urljoin
           from urllib.request import urlopen
           from xml.etree import ElementTree
 
@@ -67,18 +95,43 @@ jobs:
                       raise RuntimeError(f"{url} returned HTTP {response.status}")
                   return response.read()
 
+          class ReadLink(HTMLParser):
+              href = None
+
+              def handle_starttag(self, tag, attrs):
+                  attrs = dict(attrs)
+                  if tag == "a" and "read-link" in attrs.get("class", "").split():
+                      self.href = attrs.get("href")
+
           for attempt in range(8):
               try:
                   sitemap = ElementTree.fromstring(fetch(base + "sitemap.xml"))
                   urls = [node.text for node in sitemap.findall(".//{*}loc")]
                   if not urls or any(not url.startswith(base) for url in urls):
                       raise RuntimeError("Sitemap does not match the deployment URL")
+                  digest = hashlib.sha256()
+                  pages = {}
                   for url in urls:
                       html = fetch(url)
+                      pages[url] = hashlib.sha256(html).digest()
+                      digest.update(pages[url])
                       if os.environ["EXPECT_NOINDEX"] == "true" and (
                           b'<meta name="robots" content="noindex, follow">' not in html
                       ):
                           raise RuntimeError(f"Missing noindex on {url}")
+                  if digest.hexdigest() != os.environ["EXPECT_HTML_DIGEST"]:
+                      raise RuntimeError("Public HTML does not match this build yet")
+                  for home in (base, base + "en/"):
+                      parser = ReadLink()
+                      parser.feed(fetch(home).decode("utf-8"))
+                      if parser.href:
+                          article = urljoin(home, parser.href)
+                          canonical, _, revision = article.partition("?v=")
+                          if not revision or canonical not in pages or (
+                              hashlib.sha256(fetch(article)).digest() != pages[canonical]
+                          ):
+                              raise RuntimeError(f"Featured article link is serving stale content: {article}")
+                          print(f"Verified featured article link: {article}")
                   print(f"Verified {len(urls)} public HTML pages at {base}")
                   break
               except (OSError, RuntimeError, ElementTree.ParseError) as error:

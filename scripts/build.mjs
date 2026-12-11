@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFile, readdir, writeFile, mkdir, cp, rm, access } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { marked } from 'marked';
@@ -64,7 +65,8 @@ for (const lang of langCodes) {
     const path = route(lang, `articles/${id}/`);
     const body = marked.parse(match[2], { gfm: true });
     const description = entry.summary || entry.subtitle || entry.title;
-    articles.push({ ...entry, id, lang, topic, path, body, description });
+    const revision = createHash('sha256').update(source).digest('hex').slice(0, 12);
+    articles.push({ ...entry, id, lang, topic, path, body, description, revision });
   }
 }
 articles.sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
@@ -81,7 +83,12 @@ const dateHtml = article => `<time datetime="${article.date}">${dateLabel(articl
 const archives = lang => route(lang, 'archive/');
 const topicPath = (lang, topic) => route(lang, `topics/${topic.id}/`);
 const alternate = article => articles.find(item => item.id === article.id && item.lang !== article.lang);
-const anchor = (path, label, extra = '') => `<a href="${escape(url(path))}"${extra}>${escape(label)}</a>`;
+const articleRevisions = new Map(articles.map(article => [article.path, article.revision]));
+const anchor = (path, label, extra = '') => {
+  const revision = articleRevisions.get(path);
+  const href = revision ? `${url(path)}?v=${revision}` : url(path);
+  return `<a href="${escape(href)}"${extra}>${escape(label)}</a>`;
+};
 const articleType = article => article.status === 'published' ? 'article' : 'website';
 const sitemap = [];
 
